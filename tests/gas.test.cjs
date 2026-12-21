@@ -1,6 +1,21 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const qa = require('../gas/Core.js');
+test('SheetsとNotionに渡すサービス欄の旧名称だけを統一する', () => {
+    for (const [input, expected] of [
+        ['メイリーホテル', 'メイリー'], ['メイリー', 'メイリー'],
+        ['三密代官, メイリーホテル', '三密代官, メイリー'],
+        ['メイリーホテル、リピッテホテル', 'メイリー、リピッテホテル'],
+        ['メイリーホテル別プラン', 'メイリーホテル別プラン']
+    ]) {
+        const row = qa.row('CQ', [
+            {ts:'123.456', text:'■サービス\n' + input + '\n■質問内容\nメイリーホテルは？\n■質問の背景や意図\nメイリーホテル'},
+            {text:'メイリーホテルです'}
+        ], 'https://example.com');
+        assert.equal(row[0], expected);
+        assert.deepEqual([row[1], row[2], row[9]], ['メイリーホテルは？', 'メイリーホテル', 'メイリーホテルです']);
+    }
+});
 const c = {
     channels: ['CQ'], qa: 'CQ', ai: 'CA', mentions: ['CQ'], cutoff: '100', botUser: 'UB'
 };

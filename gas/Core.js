@@ -37,7 +37,11 @@ var SalesQa = (function () {
         var p = messages[0], q = parse(text(p)), answers = messages.slice(1).filter(function (m) {
             return !m.bot_id && !systemMessage(m);
         });
-        return [q.service, q.question, q.background, workspace + '/archives/' + channel + '/p' + p.ts.replace('.', ''), p.user || 'unknown', answers.map(function (m) {
+        // 新旧フォームの選択値だけを統一し、Slackの本文や回答は原文のまま残す。
+        var service = q.service.split(/([,、，\n])/).map(function (part) {
+            return part.replace(/^(\s*)メイリーホテル(\s*)$/, '$1メイリー$2');
+        }).join('');
+        return [service, q.question, q.background, workspace + '/archives/' + channel + '/p' + p.ts.replace('.', ''), p.user || 'unknown', answers.map(function (m) {
                 return m.user || '';
             }).filter(Boolean).join(', '),
             [p].concat(answers).reduce(function (a, m) {
