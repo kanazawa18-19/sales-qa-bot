@@ -17,6 +17,11 @@ function actionsClockGitHub_(path, payload) {
   try { return JSON.parse(response.getContentText()); }
   catch (e) { throw new Error('CLOCK_INVALID_RESPONSE'); }
 }
+// GitHub側で固着し、取消も削除もできない順番待ちrunが実在した（2026-12-08）。
+// 1時間を超えた順番待ちは数えない。実行中と時刻不明は必ず未完了として扱う。
+function actionsClockStuck_(status, run) {
+  return status !== 'in_progress' && Date.now() - Date.parse(run.run_started_at || run.created_at) > 3600000;
+}
 function actionsClockRuns_(workflow) {
   // 未完了を独立に取得。履歴の先頭100件から消えた長時間実行も見逃さない。
   var result = [];
@@ -26,7 +31,7 @@ function actionsClockRuns_(workflow) {
         !Array.isArray(data.workflow_runs) || data.workflow_runs.length !== data.total_count) {
       throw new Error('CLOCK_RUN_LIST_UNCERTAIN');
     }
-    result = result.concat(data.workflow_runs);
+    result = result.concat(data.workflow_runs.filter(function(r) {return !actionsClockStuck_(status, r);}));
   });
   return result;
 }

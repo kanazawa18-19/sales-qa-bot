@@ -89,3 +89,16 @@ test('定期処理が期限前かつ保留なしなら未完了5状態の照会�
  const periodic=x.calls.filter(c=>c.url.includes('gas-monitor.yml')||c.url.includes('sync.yml'));
  assert.equal(periodic.length,2);assert.ok(periodic.every(c=>c.url.includes('status=success')));
 });
+
+const clockWithAuthRun=(status,run,extra={})=>setup({...enabled,...extra},(u,o)=>u.includes('auth-refresh.yml')&&u.includes('status='+status)?response(200,{total_count:1,workflow_runs:[run]}):u.includes('event=workflow_dispatch')?response(200,{total_count:0,workflow_runs:[]}):api(u,o));
+const authPosts=x=>x.calls.filter(c=>c.options.method==='post'&&c.url.includes('auth-refresh')).length;
+test('固着した順番待ちrunがあっても古い保留を解除して認証更新を要求する',()=>{
+ const pending={requestId:'old',requestedAt:'2020-01-01T00:00:00Z'};
+ const x=clockWithAuthRun('queued',{created_at:'2020-01-01T00:00:00Z'},{ACTIONS_CLOCK_AUTH_REQUEST:JSON.stringify(pending)});
+ assert.equal(x.ctx.tickActionsClock().ok,true);assert.equal(authPosts(x),1);
+});
+test('長時間の実行中・新しい待機・時刻不明は認証更新を重ねない',()=>{
+ for(const [status,run] of [['in_progress',{created_at:'2020-01-01T00:00:00Z'}],['queued',{created_at:new Date().toISOString()}],['queued',{}],['queued',{created_at:'2020-01-01T00:00:00Z',run_started_at:new Date().toISOString()}]]){
+ const x=clockWithAuthRun(status,run);x.ctx.tickActionsClock();assert.equal(authPosts(x),0);
+ }
+});

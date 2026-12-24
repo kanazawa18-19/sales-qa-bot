@@ -114,3 +114,28 @@ test('Botと停止確認の実行枠・取消設定・旧時計削除を保持�
     : list(args);
   assert.equal(await recover(f.input),'requested');
 });
+
+const ago = (ms) => new Date(Date.now() - ms).toISOString();
+function withRuns(status, runs, total = runs.length) {
+  const f = fixture(); const list = f.actions.listWorkflowRuns;
+  f.actions.listWorkflowRuns = async args => args.status === status
+    ? {data: {total_count: total, workflow_runs: runs}} : list(args);
+  return f;
+}
+test('1時間を超えて固着した順番待ちだけなら復旧を要求する', async () => {
+  for (const status of ['queued', 'pending', 'waiting', 'requested']) {
+    const f = withRuns(status, [{created_at: ago(3660000)}]);
+    assert.equal(await recover(f.input), 'requested');
+    assert.equal(f.calls.filter(([method]) => method === 'POST').length, 1);
+  }
+});
+test('長時間の実行中・新しい待機・時刻不明・再実行直後・取得漏れは未完了として扱う', async () => {
+  for (const f of [withRuns('in_progress', [{created_at: ago(36000000)}]),
+    withRuns('queued', [{created_at: ago(3660000)}, {created_at: ago(60000)}]),
+    withRuns('queued', [{}]),
+    withRuns('queued', [{created_at: ago(36000000), run_started_at: ago(60000)}]),
+    withRuns('queued', [{created_at: ago(3660000)}], 2)]) {
+    assert.equal(await recover(f.input), 'skipped');
+    assert.equal(f.calls.some(([method]) => method === 'POST'), false);
+  }
+});
