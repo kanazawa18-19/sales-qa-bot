@@ -111,7 +111,7 @@ function actionsClockNotice_(health) {
     message += '\nActions履歴：https://github.com/' + ACTIONS_CLOCK_REPO + '/actions';
     message += '\n保留要求は照合IDとActions履歴を確認してから解除してください。未確認のまま消すと起動を重複させる恐れがあります。';
     message += '\nこの確認はSlack実回答の成功確認とは別です。\n' + JSON.stringify(health);
-    MailApp.sendEmail(email, 'Sales QA Bot：GAS時計 ' + (health.ok ? '稼働報告' : '要確認'), message);
+    GmailApp.sendEmail(email, 'Sales QA Bot：GAS時計 ' + (health.ok ? '稼働報告' : '要確認'), message, {from: 'daizuhakkou0619@gmail.com'});
     props.setProperty('ACTIONS_CLOCK_NOTICE', tag);
     props.setProperty('ACTIONS_CLOCK_NOTICE_AT', String(Date.now()));
   }

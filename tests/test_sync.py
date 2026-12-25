@@ -11,6 +11,49 @@ spec.loader.exec_module(sync)
 
 
 class SyncTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        patcher = patch.object(sync.asyncio, 'sleep', AsyncMock())
+        self.sleep = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def client(self, results, ids=('a',)):
+        sources = [SimpleNamespace(id=id_, drive_document_id='drive') for id_ in ids]
+        return SimpleNamespace(sources=SimpleNamespace(list=AsyncMock(return_value=sources), refresh=AsyncMock(side_effect=results)))
+
+    async def test_transient_failure_retries_only_failed_source(self):
+        client = self.client([None, RuntimeError('private-token'), None], ('a', 'b'))
+        with self.assertLogs(sync.logger) as logs:
+            counts = await sync.refresh_sources(client, 'notebook')
+        self.assertEqual((counts['refreshed'], counts['failed']), (2, 0))
+        self.assertEqual([call.args[1] for call in client.sources.refresh.await_args_list], ['a', 'b', 'b'])
+        self.sleep.assert_awaited_once_with(30)
+        self.assertNotIn('private-token', str(logs.output))
+
+    async def test_gives_up_after_two_retries(self):
+        client = self.client([RuntimeError()] * 5)
+        with self.assertLogs(sync.logger):
+            counts = await sync.refresh_sources(client, 'notebook')
+        self.assertEqual((counts['refreshed'], counts['failed']), (0, 1))
+        self.assertEqual(client.sources.refresh.await_count, 3)
+
+    async def test_auth_and_permission_errors_are_not_retried(self):
+        for code in (3, 7, 16):
+            error = RuntimeError()
+            error.rpc_code = code
+            client = self.client([error] * 3)
+            with self.assertLogs(sync.logger):
+                counts = await sync.refresh_sources(client, 'notebook')
+            self.assertEqual(counts['failed'], 1)
+            self.assertEqual(client.sources.refresh.await_count, 1)
+        self.sleep.assert_not_awaited()
+
+    async def test_no_retry_past_deadline(self):
+        client = self.client([RuntimeError()] * 3)
+        with patch.object(sync, 'RETRY_DEADLINE', 0), self.assertLogs(sync.logger):
+            counts = await sync.refresh_sources(client, 'notebook')
+        self.assertEqual(counts['failed'], 1)
+        self.assertEqual(client.sources.refresh.await_count, 1)
+
     async def test_drive_pdf_included_uploads_web_and_youtube_skipped(self):
         sources = [SimpleNamespace(id=str(i), drive_document_id='drive' if i < 3 else None) for i in range(6)]
         client = SimpleNamespace(sources=SimpleNamespace(list=AsyncMock(return_value=sources), refresh=AsyncMock(return_value=None)))
@@ -64,7 +107,7 @@ class FailureCodeTests(unittest.TestCase):
         context.__aenter__.return_value = client
         factory = Mock(return_value=context)
         module = SimpleNamespace(NotebookLMClient=SimpleNamespace(from_storage=factory))
-        with patch.dict(sys.modules, {'notebooklm': module}), patch.dict(sync.os.environ, {'NOTEBOOKLM_STORAGE_JSON': '{}', 'NOTEBOOKLM_NOTEBOOK_ID': 'notebook'}):
+        with patch.object(sync.asyncio, 'sleep', AsyncMock()), patch.dict(sys.modules, {'notebooklm': module}), patch.dict(sync.os.environ, {'NOTEBOOKLM_STORAGE_JSON': '{}', 'NOTEBOOKLM_NOTEBOOK_ID': 'notebook'}):
             self.assertEqual(sync.main(), 1)
         self.assertFalse(Path(factory.call_args.kwargs['path']).exists())
 

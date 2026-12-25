@@ -9,7 +9,7 @@ function setup(values = {}, fetch = () => {throw Error('unexpected');}) {
     LockService: {getScriptLock: () => ({tryLock: () => true, releaseLock() {}})},
     Utilities: {getUuid: () => '11111111-1111-1111-1111-111111111111'},
     UrlFetchApp: {fetch: (url, options) => {calls.push({url, options}); return fetch(url, options);}},
-    MailApp: {sendEmail: (...a) => emails.push(a)},
+    GmailApp: {sendEmail: (...a) => emails.push(a)},
     ScriptApp: {getProjectTriggers: () => triggers, newTrigger: name => ({timeBased: () => ({everyMinutes: () => ({create: () => triggers.push({getHandlerFunction: () => name})})})}), deleteTrigger: t => triggers.splice(triggers.indexOf(t),1)}};
   vm.createContext(ctx);vm.runInContext(fs.readFileSync('gas/ActionsClock.js','utf8'),ctx);
   return {ctx, props, calls, emails, triggers};
@@ -101,4 +101,9 @@ test('長時間の実行中・新しい待機・時刻不明は認証更新を�
  for(const [status,run] of [['in_progress',{created_at:'2020-01-01T00:00:00Z'}],['queued',{created_at:new Date().toISOString()}],['queued',{}],['queued',{created_at:'2020-01-01T00:00:00Z',run_started_at:new Date().toISOString()}]]){
  const x=clockWithAuthRun(status,run);x.ctx.tickActionsClock();assert.equal(authPosts(x),0);
  }
+});
+
+test('本人通知は個人Gmailを指定し、送信失敗時は代送も通知済み記録もしない',()=>{
+ const x=setup({HEALTH_EMAIL:'owner@example.invalid'});x.ctx.actionsClockNotice_({ok:true});assert.equal(x.emails[0][0],'owner@example.invalid');assert.equal(x.emails[0][3].from,'daizuhakkou0619@gmail.com');
+ const rejected=setup({HEALTH_EMAIL:'owner@example.invalid'});let fallback=0;rejected.ctx.MailApp={sendEmail:()=>fallback++};rejected.ctx.GmailApp.sendEmail=()=>{throw Error('送信元拒否')};assert.throws(()=>rejected.ctx.actionsClockNotice_({ok:true}));assert.equal(fallback,0);assert.equal(rejected.props.ACTIONS_CLOCK_NOTICE,undefined);
 });

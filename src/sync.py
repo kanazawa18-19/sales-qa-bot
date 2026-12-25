@@ -3,9 +3,17 @@ import asyncio
 import logging
 import os
 import tempfile
+import time
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+# 同じ資料が設定変更なしで約2分後に成功した実績がある。間を空けて最大2回だけやり直す。
+RETRY_WAITS = (30, 90)
+# 認証・権限・指定の誤りは待っても直らないため、やり直さない。
+RETRYABLE_CODES = {'unknown', 'timeout'}
+# workflowの上限10分に達すると失敗通知も出ない。開始から5分を過ぎたら、やり直しを始めない。
+RETRY_DEADLINE = 300
 
 
 def failure_code(error):
@@ -26,6 +34,8 @@ def failure_code(error):
 async def refresh_sources(client, notebook_id, excluded_source_ids=()):
     sources = await client.sources.list(notebook_id)
     excluded_source_ids = set(excluded_source_ids)
+    started = time.monotonic()
+    pending = []
     counts = dict(total=len(sources), refreshed=0, skipped=0, excluded=0, failed=0)
     for source in sources:
         # 更新だけを除外する。資料の削除や回答で使う資料の選択は変更しない。
@@ -37,13 +47,27 @@ async def refresh_sources(client, notebook_id, excluded_source_ids=()):
         if not source.drive_document_id:
             counts['skipped'] += 1
             continue
-        try:
-            await client.sources.refresh(notebook_id, source.id)
-            counts['refreshed'] += 1
-        except Exception as error:
-            counts['failed'] += 1
-            # 例外本文・タイトル・Drive IDには機密情報が含まれ得る。
-            logger.error('SOURCE_REFRESH_FAILED source_id=%s code=%s', source.id, failure_code(error))
+        pending.append(source.id)
+    for wait in (*RETRY_WAITS, None):
+        retry = []
+        for source_id in pending:
+            try:
+                await client.sources.refresh(notebook_id, source_id)
+                counts['refreshed'] += 1
+            except Exception as error:
+                code = failure_code(error)
+                # 例外本文・タイトル・Drive IDには機密情報が含まれ得る。
+                if (wait is not None and code in RETRYABLE_CODES
+                        and time.monotonic() - started + wait < RETRY_DEADLINE):
+                    logger.warning('SOURCE_REFRESH_RETRY source_id=%s code=%s', source_id, code)
+                    retry.append(source_id)
+                else:
+                    counts['failed'] += 1
+                    logger.error('SOURCE_REFRESH_FAILED source_id=%s code=%s', source_id, code)
+        if not retry:
+            break
+        pending = retry
+        await asyncio.sleep(wait)
     logger.info('SOURCE_SYNC_COUNTS %s', counts)
     return counts
 
