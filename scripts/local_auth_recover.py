@@ -15,7 +15,8 @@ import time
 REPO = "kanazawa18-19/sales-qa-bot"
 SECRET = "NOTEBOOKLM_STORAGE_JSON"
 NOTEBOOK_ID = "ff4df3ed-ae9a-4684-a8d1-8b00a8833ba0"
-HOME = Path.home() / ".notebooklm-sales-qa-recovery-20261223"
+# 通常のChromeで取るとログインがこのMacに縛られ(DBSC)、GitHubでは約2時間で切れる。付属Chromiumの専用プロファイルを使う。
+HOME = Path.home() / ".notebooklm-sales-qa-unbound-20261225"
 STORAGE = HOME / "profiles/default/storage_state.json"
 STATE = Path.home() / "Library/Application Support/sales-qa-bot/auth-recover.json"
 RETRY_AFTER_FAILURE = 6 * 3600  # 失敗のたびにChromeを開き続けない
@@ -51,7 +52,7 @@ def api(path):
 
 
 def notebooklm(*args):
-    return ["uvx", "--from", "notebooklm-py[browser]==0.8.7", "notebooklm", *args]
+    return ["uvx", "--from", "notebooklm-py[browser]==0.8.7", "--with", "playwright==1.66.1", "notebooklm", *args]
 
 
 def notify(text):
@@ -66,7 +67,7 @@ def recover():
     started = time.time()
     stage = "LOGIN"
     try:
-        run(notebooklm("login", "--browser", "chrome", "--browser-timeout", "90"), timeout=240,
+        run(notebooklm("login", "--browser", "chromium", "--browser-timeout", "90"), timeout=240,
             env={**os.environ, "NOTEBOOKLM_HOME": str(HOME)})
         if STORAGE.stat().st_mtime < started - 1:
             raise RuntimeError
